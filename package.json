@@ -1,7 +1,7 @@
 {
   "name": "silview",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "초뷰 - 같은 폴더 자동 이어보기를 지원하는 이미지 뷰어",
   "author": "초실행관",
   "main": "desktop/main.cjs",
@@ -51,6 +51,7 @@
     "directories": { "output": "release" },
     "files": [
       "desktop/*.cjs",
+      "shared/imageOrder.mjs",
       "dist-desktop/**/*",
       "!dist-desktop/promo{,/**/*}",
       "!dist-desktop/promo.html",

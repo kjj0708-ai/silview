@@ -27,6 +27,23 @@ test('opening one Korean filename includes only images in its own folder in natu
   assert.equal(result.folderName, path.basename(directory));
 });
 
+test('a numbered image comes before its hyphenated variants regardless of extension', async t => {
+  const directory = path.join(await fixture(t), '번호순');
+  await fs.mkdir(directory);
+  const expected = [
+    '2.png', '14.webp', '15.jpg', '15.png', '15-1.png', '15-1-2.webp', '15-2.JPG', '15-10.png', '16.webp',
+    '컷.15.jpg.webp', '컷.15-1.jpg.webp', '컷.15-10.webp', '컷.16.png',
+  ];
+  await Promise.all([...expected].reverse().map(name => fs.writeFile(path.join(directory, name), name)));
+  const folder = await libraryForPaths([directory]);
+  assert.deepEqual(folder.files.map(file => file.name), expected);
+  assert.equal(folder.selectedPath, path.join(directory, '2.png'));
+  const selected = path.join(directory, '15-1.png');
+  const single = await libraryForPaths([selected]);
+  assert.equal(single.selectedPath, selected);
+  assert.deepEqual(single.files.map(file => file.name), expected);
+});
+
 test('Windows launch arguments retain spaces and Korean characters while ignoring flags and executables', () => {
   const workingDirectory = path.resolve('test images');
   assert.deepEqual(commandLinePaths(['초뷰.exe', '--some-flag', '사진 2.PNG', '설명.txt'], workingDirectory), [path.join(workingDirectory, '사진 2.PNG')]);

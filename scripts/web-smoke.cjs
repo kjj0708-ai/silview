@@ -40,12 +40,15 @@ async function checkWeb() {
   assert.ok(await run('document.title.startsWith("초뷰") && !window.silviewDesktop'));
   await run(`(async () => {
     const transfer = new DataTransfer();
-    for (const name of ['silview-512.png','silview-256.png']) {
-      transfer.items.add(new File([await (await fetch('/' + name)).blob()], name, {type: 'image/png'}));
+    for (const [name, size] of [['15-10.png', 256], ['15-1.png', 512], ['15.png', 256], ['15-2.png', 256]]) {
+      transfer.items.add(new File([await (await fetch('/silview-' + size + '.png')).blob()], name, {type: 'image/png'}));
     }
     document.querySelector('main').dispatchEvent(new DragEvent('drop', {dataTransfer: transfer, bubbles: true}));
   })()`);
   await waitFor('document.querySelector("[data-testid=viewer-image]")?.naturalWidth > 0');
+  assert.equal(await run('document.querySelector("[data-testid=viewer-image]").alt'), '15.png');
+  assert.deepEqual(await run("Array.from(document.querySelectorAll('aside p:first-child'), el => el.textContent)"),
+    ['15.png', '15-1.png', '15-2.png', '15-10.png']);
   for (const width of [320, 375, 768, 1024, 1280]) {
     await size(width);
     assert.ok(await run('document.querySelector("header button[title=닫기]").getBoundingClientRect().right <= innerWidth'), 'cropped header at ' + width);
@@ -54,6 +57,7 @@ async function checkWeb() {
   await waitFor('document.fullscreenElement === document.querySelector("[data-testid=viewer-viewport]") && document.querySelector("[data-testid=fullscreen-zoom]") !== null');
   await run('document.querySelector("[aria-label=\\"다음 이미지\\"]").click()');
   await waitFor('document.querySelector("[data-testid=viewer-image]").naturalWidth === 512');
+  assert.equal(await run('document.querySelector("[data-testid=viewer-image]").alt'), '15-1.png');
   await run('document.exitFullscreen()');
   await waitFor('!document.fullscreenElement && !document.querySelector("[data-testid=fullscreen-zoom]") && document.querySelector("header").offsetHeight');
   console.log('PASS: web fullscreen, navigation, native exit and compact toolbar');

@@ -40,6 +40,37 @@ async function snapshot(window, name) {
   }
 }
 
+async function testImageOrder(window, profile, runtime) {
+  const directory = path.join(profile, '번호순');
+  await fs.mkdir(directory);
+  const names = ['15.png', '15-1.png', '15-2.png', '15-10.png', '16.png'];
+  await Promise.all(names.map(name => fs.copyFile(path.join(appRoot, 'dist-desktop', 'silview-256.png'), path.join(directory, name))));
+  const run = js => window.webContents.executeJavaScript(js);
+  const current = name => waitFor(window, `document.querySelector('[data-testid=viewer-image]')?.alt === ${JSON.stringify(name)}`);
+  const list = () => run("Array.from(document.querySelectorAll('aside p:first-child'), el => el.textContent)");
+  await runtime.openPaths([path.join(directory, '15-1.png')]);
+  await current('15-1.png');
+  assert.deepEqual(await list(), names);
+  await run(`document.querySelector('[aria-label="이전 이미지"]').click()`);
+  await current('15.png');
+  for (const name of names.slice(1)) {
+    await run(`document.querySelector('[aria-label="다음 이미지"]').click()`);
+    await current(name);
+  }
+  await run(`document.querySelector('aside button[title="파일명 내림차순"]').click()`);
+  await waitFor(window, `document.querySelector('aside p:first-child')?.textContent === '16.png'`);
+  assert.deepEqual(await list(), [...names].reverse());
+  await current('16.png');
+  await run(`document.querySelector('[aria-label="다음 이미지"]').click()`);
+  await current('15-10.png');
+  await run(`document.querySelector('aside button[title="파일명 오름차순"]').click()`);
+  await waitFor(window, `document.querySelector('aside p:first-child')?.textContent === '15.png'`);
+  await current('15-10.png');
+  await runtime.openPaths([directory]);
+  await current('15.png');
+  console.log('PASS: 15 → 15-1 → 15-2 → 15-10 → 16, reverse order, selection and folder opening');
+}
+
 async function testFullscreen(window) {
   const run = js => window.webContents.executeJavaScript(js);
   const key = key => run(`window.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)} }))`);
@@ -253,8 +284,9 @@ async function testLongPanel(window, profile, runtime) {
   console.log('PASS: a second Explorer-style launch reuses the window and selects the new file');
   await testCover(window, profile, directory);
   await testLongPanel(window, profile, runtime);
+  await testImageOrder(window, profile, runtime);
   assert.deepEqual(errors, []);
-  await fs.writeFile(path.join(outputDirectory, 'result.json'), JSON.stringify({ passed: true, packagedResources: Boolean(process.env.SILVIEW_PACKAGED_ROOT), tests: ['single-file-folder', 'native-save', 'in-app-open', 'portrait-fit', 'zoom-retained', 'fullscreen', 'editor-export', 'original-protection', 'second-instance', 'white-cover-dialogue', 'long-panel-crop'], errors, captureErrors }, null, 2));
+  await fs.writeFile(path.join(outputDirectory, 'result.json'), JSON.stringify({ passed: true, packagedResources: Boolean(process.env.SILVIEW_PACKAGED_ROOT), tests: ['single-file-folder', 'native-save', 'in-app-open', 'portrait-fit', 'zoom-retained', 'fullscreen', 'editor-export', 'original-protection', 'second-instance', 'white-cover-dialogue', 'long-panel-crop', 'numbered-image-order'], errors, captureErrors }, null, 2));
   app.exit(0);
 })().catch(async error => {
   console.error(error.stack || error);

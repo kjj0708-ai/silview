@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import type { DesktopLibrary } from './desktop';
+import { sortImages } from '../shared/imageOrder.mjs';
 import { useViewerFullscreen } from './useViewerFullscreen';
 import { createDialogue, drawRegion, fitDialogue, isCover, type RegionTool } from './regionTool';
 import { motion, AnimatePresence } from 'motion/react';
@@ -371,12 +372,7 @@ export default function App() {
     inputFiles: File[],
     options: { focusName?: string; replaceExisting?: boolean } = {},
   ) => {
-    const filesArray = inputFiles
-      .filter(isImageFile)
-      .sort((a, b) => {
-        const result = a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' });
-        return sortOrder === 'asc' ? result : -result;
-      });
+    const filesArray = sortImages(inputFiles.filter(isImageFile), sortOrder);
     if (!filesArray.length) return;
 
     const newFiles: ViewerFile[] = await Promise.all(
@@ -394,34 +390,24 @@ export default function App() {
       })
     );
 
+    const selected = newFiles.find(file => file.name === options.focusName) ?? newFiles[0];
     setFiles(prev => {
-      const replaceExisting = options.replaceExisting === true;
-      const offset = replaceExisting ? 0 : prev.length;
-      const focusedBatchIndex = options.focusName
-        ? newFiles.findIndex(file => file.name === options.focusName)
-        : -1;
-      const targetIndex = focusedBatchIndex >= 0 ? offset + focusedBatchIndex : offset;
-      setCurrentIndex(targetIndex);
-      return replaceExisting ? newFiles : [...prev, ...newFiles];
+      const sorted = options.replaceExisting || !prev.length
+        ? newFiles
+        : sortImages([...prev, ...newFiles], sortOrder);
+      setCurrentIndex(sorted.indexOf(selected));
+      return sorted;
     });
     resetViewer();
     setShowFileMenu(false);
   }, [sortOrder]);
 
   const changeSortOrder = useCallback((order: 'asc' | 'desc') => {
-    const activeId = currentIndex === null ? null : files[currentIndex]?.id;
+    const active = currentIndex === null ? null : files[currentIndex];
+    const sorted = sortImages<ViewerFile>(files, order);
     setSortOrder(order);
-    setFiles(prev => {
-      const sorted = [...prev].sort((a, b) => {
-        const result = a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' });
-        return order === 'asc' ? result : -result;
-      });
-      if (activeId) {
-        const nextIndex = sorted.findIndex(file => file.id === activeId);
-        if (nextIndex >= 0) setCurrentIndex(nextIndex);
-      }
-      return sorted;
-    });
+    setFiles(sorted);
+    if (active) setCurrentIndex(sorted.indexOf(active));
   }, [currentIndex, files]);
 
   const handleFiles = useCallback(async (selectedFiles: FileList | null) => {
@@ -624,10 +610,8 @@ export default function App() {
     const applyLibrary = (library: DesktopLibrary) => {
       if (library.revision <= desktopRevisionRef.current) return;
       desktopRevisionRef.current = library.revision;
-      const sorted = [...library.files].sort((a, b) => {
-        const result = a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' });
-        return sortOrder === 'asc' ? result : -result;
-      });
+      // Windows already sends the library in ascending filename order.
+      const sorted = sortOrder === 'asc' ? library.files : sortImages(library.files, sortOrder);
       const selectedIndex = sorted.findIndex(file => file.id === library.selectedId);
       setFiles(sorted);
       setCurrentIndex(sorted.length ? Math.max(0, selectedIndex) : null);

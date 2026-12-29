@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { sortImages } = require('../shared/imageOrder.mjs');
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'ico'];
 const extensionSet = new Set(IMAGE_EXTENSIONS.map(extension => `.${extension}`));
@@ -24,7 +25,7 @@ async function listFolderImages(directory) {
       images.push({ path: filePath, name: child.name, size: stat.size });
     } catch { /* A file removed while reading does not prevent opening the folder. */ }
   }
-  return images.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' }));
+  return sortImages(images);
 }
 
 async function libraryForPaths(inputPaths) {
