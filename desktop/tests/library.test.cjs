@@ -29,7 +29,7 @@ test('opening one Korean filename includes only images in its own folder in natu
 
 test('Windows launch arguments retain spaces and Korean characters while ignoring flags and executables', () => {
   const workingDirectory = path.resolve('test images');
-  assert.deepEqual(commandLinePaths(['실뷰.exe', '--some-flag', '사진 2.PNG', '설명.txt'], workingDirectory), [path.join(workingDirectory, '사진 2.PNG')]);
+  assert.deepEqual(commandLinePaths(['초뷰.exe', '--some-flag', '사진 2.PNG', '설명.txt'], workingDirectory), [path.join(workingDirectory, '사진 2.PNG')]);
 });
 
 test('export naming preserves existing images and removes path separators', async t => {

@@ -6,13 +6,13 @@
 
 !macro customInstall
   WriteRegStr HKCU "Software\RegisteredApplications" "SilView" "Software\SilView\Capabilities"
-  WriteRegStr HKCU "Software\SilView\Capabilities" "ApplicationName" "실뷰"
-  WriteRegStr HKCU "Software\SilView\Capabilities" "ApplicationDescription" "실뷰 - 같은 폴더 자동 이어보기 이미지 뷰어"
+  WriteRegStr HKCU "Software\SilView\Capabilities" "ApplicationName" "초뷰"
+  WriteRegStr HKCU "Software\SilView\Capabilities" "ApplicationDescription" "초뷰 - 같은 폴더 자동 이어보기 이미지 뷰어"
   WriteRegStr HKCU "Software\SilView\Capabilities" "ApplicationIcon" '$\"$INSTDIR\${APP_EXECUTABLE_FILENAME}$\",0'
-  WriteRegStr HKCU "Software\Classes\SilView.Image\Application" "ApplicationName" "실뷰"
+  WriteRegStr HKCU "Software\Classes\SilView.Image\Application" "ApplicationName" "초뷰"
   WriteRegStr HKCU "Software\Classes\SilView.Image\DefaultIcon" "" '$\"$INSTDIR\resources\silview.ico$\",0'
   WriteRegStr HKCU "Software\Classes\SilView.Image\shell\open\command" "" '$\"$INSTDIR\${APP_EXECUTABLE_FILENAME}$\" $\"%1$\"'
-  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}" "FriendlyAppName" "실뷰"
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}" "FriendlyAppName" "초뷰"
   WriteRegStr HKCU "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}\shell\open\command" "" '$\"$INSTDIR\${APP_EXECUTABLE_FILENAME}$\" $\"%1$\"'
   !insertmacro silviewSupportedExtension "jpg"
   !insertmacro silviewSupportedExtension "jpeg"

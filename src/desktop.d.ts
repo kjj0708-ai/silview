@@ -17,6 +17,8 @@ declare global {
   interface Window {
     silviewDesktop?: {
       getLibrary(): Promise<DesktopLibrary>;
+      setFullscreen(enabled?: boolean): Promise<boolean>;
+      onFullscreen(callback: (enabled: boolean) => void): () => void;
       onLibrary(callback: (library: DesktopLibrary) => void): () => void;
       onError(callback: (message: string) => void): () => void;
       openFiles(files: File[]): Promise<void>;

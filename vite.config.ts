@@ -36,9 +36,9 @@ export default defineConfig(({mode}) => {
           'silview-128.png', 'silview-192.png', 'silview-256.png', 'silview-512.png',
         ],
         manifest: {
-          name: '실뷰(SilView) - 이미지 뷰어',
-          short_name: '실뷰',
-          description: '광고 없는 깔끔한 이미지 뷰어 및 편집 도구',
+          name: '초뷰(ChoView) - 이미지 뷰어',
+          short_name: '초뷰',
+          description: '전체화면 연속 보기와 흰색 가리기, 텍스트 편집을 지원하는 이미지 뷰어',
           theme_color: '#2563EB',
           background_color: '#111827',
           display: 'standalone',
@@ -47,7 +47,7 @@ export default defineConfig(({mode}) => {
           icons: [
             {
               src: '/silview.ico',
-              sizes: '16x16 32x32 48x48 256x256',
+              sizes: '16x16 24x24 32x32 48x48 64x64 128x128 256x256',
               type: 'image/x-icon',
               purpose: 'any'
             },
@@ -88,7 +88,7 @@ export default defineConfig(({mode}) => {
               purpose: 'maskable'
             }
           ],
-          // File Handler API — allows setting SilView as default image viewer on Windows
+          // File Handler API — allows setting ChoView as default image viewer on Windows
           file_handlers: [
             {
               action: '/',

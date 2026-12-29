@@ -50,3 +50,15 @@ input[type=number]::-webkit-outer-spin-button {
   margin: 0;
 }
 input[type=number] { -moz-appearance: textfield; }
+
+[data-fullscreen] > header,
+[data-fullscreen] aside {
+  display: none;
+}
+[data-fullscreen] [data-testid="viewer-viewport"] > :is(.viewer-overlay, button) {
+  transition: opacity 180ms ease;
+}
+[data-fullscreen] [data-idle] > :is(.viewer-overlay, button):not(:focus-visible):not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}

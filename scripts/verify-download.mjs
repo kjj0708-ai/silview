@@ -5,14 +5,14 @@ import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-const installer = path.join(root, 'release', `실뷰-Setup-${version}.exe`);
+const installer = path.join(root, 'release', `초뷰-Setup-${version}.exe`);
 const localHash = createHash('sha256').update(readFileSync(installer)).digest('hex');
 const expectedSize = statSync(installer).size;
-const url = `https://dl.choshg.com/silview/silview-setup-${version}.exe`;
+const url = `https://github.com/kjj0708-ai/silview/releases/download/v${version}/choview-setup-${version}.exe`;
 const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
 if (!response.ok || !response.body) throw new Error(`Download failed: ${response.status}`);
 if (response.headers.get('content-type')?.includes('text/html')) throw new Error('Download URL returned HTML');
-if (!response.headers.get('content-disposition')?.includes(`silview-setup-${version}.exe`)) throw new Error('Download filename does not match this release');
+if (!response.headers.get('content-disposition')?.includes(`choview-setup-${version}.exe`)) throw new Error('Download filename does not match this release');
 const remoteHash = createHash('sha256');
 let size = 0;
 for await (const chunk of response.body) { remoteHash.update(chunk); size += chunk.length; }

@@ -8,11 +8,36 @@ const root = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'public', 'promo.html'), 'utf8');
 const { version } = require('../package.json');
 
+test('ChoView branding, editor instructions and Explorer icon stay in sync', () => {
+  const { build } = require('../package.json');
+  const extension = require('../extension/manifest.json');
+  assert.equal(build.productName, '초뷰');
+  assert.equal(build.nsis.shortcutName, build.productName);
+  assert.equal(extension.short_name, build.productName);
+  assert.ok(!html.includes('실뷰'));
+  for (const copy of ['초뷰', 'ChoView', '흰색 가리기', '대사 입력', '전체화면', 'F11', 'Esc']) {
+    assert.ok(html.includes(copy), copy);
+  }
+  const ico = fs.readFileSync(path.join(root, build.win.icon));
+  const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => {
+    const entry = 6 + i * 16;
+    const size = ico[entry] || 256;
+    const start = ico.readUInt32LE(entry + 12);
+    const png = ico.subarray(start, start + ico.readUInt32LE(entry + 8));
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    if ([32, 48, 128, 256].includes(size)) assert.deepEqual(png, fs.readFileSync(path.join(root, 'public', `silview-${size}.png`)));
+    return size;
+  });
+  assert.deepEqual(sizes, [16, 24, 32, 48, 64, 128, 256]);
+  assert.deepEqual(fs.readFileSync(path.join(root, 'extension/icons/icon.png')), fs.readFileSync(path.join(root, 'public/silview-128.png')));
+});
+
 test('promo download buttons use the same versioned public installer URL', () => {
   const buttons = [...html.matchAll(/<a[^>]+data-download="windows"[^>]+href="([^"]+)"/g)];
   assert.equal(buttons.length, 2);
   for (const button of buttons) {
-    assert.equal(button[1], `https://dl.choshg.com/silview/silview-setup-${version}.exe`);
+    assert.equal(button[1], `https://github.com/kjj0708-ai/silview/releases/download/v${version}/choview-setup-${version}.exe`);
   }
   assert.ok(html.includes(`Windows 설치형 · ${version}`));
   assert.ok(html.includes('웹에서 바로 쓰기'));
@@ -29,7 +54,7 @@ test('promo navigation points to existing sections and explains the desktop menu
 });
 
 test('local release matches the checksum published on the promo page', t => {
-  const installer = path.join(root, 'release', `실뷰-Setup-${version}.exe`);
+  const installer = path.join(root, 'release', `초뷰-Setup-${version}.exe`);
   if (!fs.existsSync(installer)) { t.skip('Installer is generated only on the Windows release machine'); return; }
   const checksum = createHash('sha256').update(fs.readFileSync(installer)).digest('hex').toUpperCase();
   assert.ok(html.includes(checksum), 'Download page checksum must match the exact released EXE');
@@ -39,7 +64,7 @@ test('PWA viewer navigation excludes the standalone promo page', () => {
   const config = fs.readFileSync(path.join(root, 'vite.config.ts'), 'utf8');
   assert.ok(config.includes('navigateFallbackDenylist: [/^\\/promo'));
   const excluded = /^\/promo(?:\.html)?(?:[/?]|$)/;
-  assert.equal(excluded.test('/promo.html?v=1.0.0'), true);
+  assert.equal(excluded.test('/promo.html?v=1.1.0'), true);
   assert.equal(excluded.test('/'), false);
 });
 

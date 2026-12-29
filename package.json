@@ -1,8 +1,8 @@
 {
   "name": "silview",
   "private": true,
-  "version": "1.0.0",
-  "description": "실뷰 - 같은 폴더 자동 이어보기를 지원하는 이미지 뷰어",
+  "version": "1.1.0",
+  "description": "초뷰 - 같은 폴더 자동 이어보기를 지원하는 이미지 뷰어",
   "author": "초실행관",
   "main": "desktop/main.cjs",
   "type": "module",
@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
+    "build:icons": "electron scripts/build-icons.cjs",
     "build:desktop-ui": "vite build --mode desktop",
     "desktop": "npm run build:desktop-ui && electron .",
     "package:desktop": "npm run build:desktop-ui && electron-builder --win nsis --x64 --publish never",
@@ -45,12 +46,15 @@
   },
   "build": {
     "appId": "com.choshg.silview",
-    "productName": "실뷰",
+    "productName": "초뷰",
     "asar": true,
     "directories": { "output": "release" },
     "files": [
       "desktop/*.cjs",
       "dist-desktop/**/*",
+      "!dist-desktop/promo{,/**/*}",
+      "!dist-desktop/promo.html",
+      "!dist-desktop/new-icon.png",
       "public/silview.ico",
       "package.json",
       "!node_modules{,/**/*}"
@@ -58,7 +62,7 @@
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "public/silview.ico",
-      "artifactName": "실뷰-Setup-${version}.${ext}"
+      "artifactName": "초뷰-Setup-${version}.${ext}"
     },
     "nsis": {
       "include": "desktop/installer.nsh",
@@ -68,14 +72,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "실뷰",
+      "shortcutName": "초뷰",
       "installerLanguages": ["ko_KR", "en_US"],
       "language": "1042"
     },
     "fileAssociations": [{
       "ext": ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "avif", "svg", "ico"],
       "name": "SilView.Image",
-      "description": "실뷰 이미지 파일",
+      "description": "초뷰 이미지 파일",
       "icon": "public/silview.ico",
       "role": "Viewer"
     }]

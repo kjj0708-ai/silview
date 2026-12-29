@@ -1,5 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import type { DesktopLibrary } from './desktop';
+import { useViewerFullscreen } from './useViewerFullscreen';
+import { createDialogue, drawRegion, fitDialogue, isCover, type RegionTool } from './regionTool';
 import { motion, AnimatePresence } from 'motion/react';
 import * as fabric from 'fabric';
 import {
@@ -8,7 +10,7 @@ import {
   Upload, Trash2, Download, FlipHorizontal,
   Edit3, Square, Circle, Type, Minus, Crop, Save,
   Check, Undo, Monitor, Grid, FolderOpen, MoveRight, ExternalLink, Droplet, Settings, Printer,
-  ArrowDownAZ, ArrowUpAZ
+  ArrowDownAZ, ArrowUpAZ, Maximize, Minimize, RectangleHorizontal
 } from 'lucide-react';
 
 interface ViewerFile {
@@ -233,14 +235,17 @@ export default function App() {
   const [resizeWidth, setResizeWidth] = useState(0);
   const [resizeHeight, setResizeHeight] = useState(0);
   const [maintainAspect, setMaintainAspect] = useState(true);
-  const [isCropping, setIsCropping] = useState(false);
+  const [regionTool, setRegionTool] = useState<RegionTool | null>(null);
   const [initialDistance, setInitialDistance] = useState<number | null>(null);
   const [initialZoom, setInitialZoom] = useState<number>(1);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const { fullscreen, idle, toggleFullscreen, showControls } = useViewerFullscreen(
+    containerRef, currentIndex !== null && !isEditing && !showInstallInfo
+  );
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const isCroppingRef = useRef(false);           // 패닝 핸들러가 참조하는 동기 ref
-  const cropHandlersRef = useRef<any>(null);     // 드래그 핸들러 cleanup용
+  const regionCleanupRef = useRef<(() => void) | null>(null);
+  const restoringRef = useRef(false);
   const fabricCanvasRef = useRef<fabric.Canvas | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -252,7 +257,6 @@ export default function App() {
   // Fix: keep undoHistory accessible in stale closures inside editor useEffect
   const undoHistoryRef = useRef<string[]>([]);
   useEffect(() => { undoHistoryRef.current = undoHistory; }, [undoHistory]);
-  useEffect(() => { isCroppingRef.current = isCropping; }, [isCropping]);
 
   // 크롬 확장프로그램 연동 (패널 iframe + 새 탭 모두 window.postMessage로 통일)
   useEffect(() => {
@@ -314,7 +318,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.title = desktop ? '실뷰 - Windows 이미지 뷰어' : '실뷰 - 광고 없는 간편 편집 기능 이미지 뷰어';
+    document.title = desktop ? '초뷰 - Windows 이미지 뷰어' : '초뷰 - 광고 없는 간편 편집 기능 이미지 뷰어';
     if (desktop) return;
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -636,7 +640,7 @@ export default function App() {
     };
     const unsubscribeLibrary = desktop.onLibrary(applyLibrary);
     const unsubscribeError = desktop.onError(setDesktopError);
-    desktop.getLibrary().then(applyLibrary).catch(() => setDesktopError('설치형 앱에 연결하지 못했습니다. 실뷰를 다시 실행해 주세요.'));
+    desktop.getLibrary().then(applyLibrary).catch(() => setDesktopError('설치형 앱에 연결하지 못했습니다. 초뷰를 다시 실행해 주세요.'));
     return () => { unsubscribeLibrary(); unsubscribeError(); };
   }, [desktop, sortOrder]);
 
@@ -723,7 +727,7 @@ export default function App() {
     const iLeft = baseImg.left || 0;
     const iTop  = baseImg.top  || 0;
 
-    const promises = blurRects.map(async (blurRect) => {
+    blurRects.forEach(blurRect => {
       const b = blurRect.getBoundingRect();
       const rl = b.left, rt = b.top, rw = b.width, rh = b.height;
 
@@ -769,30 +773,56 @@ export default function App() {
         rl - iLeft - srcX, rt - iTop - srcY, rw, rh,
         0, 0, rw, rh);
 
-      const patch = await fabric.Image.fromURL(crop.toDataURL());
-      patch.set({ left: rl, top: rt, originX: 'left', originY: 'top',
-                  selectable: false, evented: false });
+      // Use the canvas directly so an older drag position cannot finish loading later.
+      const patch = new fabric.FabricImage(crop, {
+        left: rl, top: rt, originX: 'left', originY: 'top',
+        selectable: false, evented: false, excludeFromExport: true,
+      });
       (patch as any).name = 'blurPatch';
-      canvas.add(patch);
-
-      // blurPatch를 baseImage 바로 위(blurControl 아래)로 이동
-      const objs = (canvas as any)._objects as fabric.Object[];
-      const pi = objs.indexOf(patch);
-      const bi = objs.indexOf(baseImg);
-      if (pi > bi + 1) { objs.splice(pi, 1); objs.splice(bi + 1, 0, patch); }
+      canvas.insertAt(canvas.getObjects().indexOf(baseImg) + 1, patch);
     });
 
-    Promise.all(promises).then(() => canvas.requestRenderAll());
+    canvas.requestRenderAll();
   }, []);
 
-  const saveHistory = useCallback(() => {
-    if (!fabricCanvasRef.current) return;
-    const json = JSON.stringify((fabricCanvasRef.current as any).toJSON(['name', 'selectable', 'evented']));
+  const snapshot = useCallback(() => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas || restoringRef.current) return;
+    const state = canvas.toObject(['name', 'selectable', 'evented', 'arrowShape', 'dialogueHeight',
+      'cornerSize', 'cornerColor', 'cornerStrokeColor', 'borderColor', 'transparentCorners']);
+    // Fabric temporarily sets selectable=false while the text input is active.
+    for (const item of state.objects) {
+      if (item.type === 'IText' || item.type === 'Textbox') item.selectable = true;
+    }
+    return JSON.stringify(state);
+  }, []);
+
+  const saveHistory = useCallback((json = snapshot()) => {
+    if (!json) return;
     setUndoHistory(prev => {
+      if (prev[prev.length - 1] === json) return prev;
       const next = [...prev, json];
       return next.length > 20 ? next.slice(1) : next;
     });
-  }, []);
+  }, [snapshot]);
+
+  const undoEdit = useCallback(async () => {
+    const canvas = fabricCanvasRef.current;
+    const history = undoHistoryRef.current;
+    if (!canvas || !history.length || restoringRef.current || regionCleanupRef.current) return;
+    restoringRef.current = true;
+    try {
+      canvas.discardActiveObject();
+      await canvas.loadFromJSON(history[history.length - 1]);
+      if (fabricCanvasRef.current !== canvas) return;
+      setSelectedObject(null);
+      setUndoHistory(prev => prev.slice(0, -1));
+      updateBlurRegions();
+      canvas.requestRenderAll();
+    } finally {
+      restoringRef.current = false;
+    }
+  }, [updateBlurRegions]);
 
   const applyEditorZoom = (value: number) => {
     if (!fabricCanvasRef.current) return;
@@ -832,91 +862,43 @@ export default function App() {
     updateBlurRegions();
   }, [saveHistory, updateBlurRegions]);
 
-  const cleanupCropHandlers = () => {
+  const cancelRegion = useCallback(() => {
+    regionCleanupRef.current?.();
+    regionCleanupRef.current = null;
+    setRegionTool(null);
+  }, []);
+
+  const startRegion = (tool: RegionTool) => {
     const canvas = fabricCanvasRef.current;
-    if (!canvas || !cropHandlersRef.current) return;
-    const { down, move, up } = cropHandlersRef.current;
-    canvas.off('mouse:down', down);
-    canvas.off('mouse:move', move);
-    canvas.off('mouse:up', up);
-    cropHandlersRef.current = null;
-    canvas.defaultCursor = 'grab';
-    canvas.selection = true;
+    if (!canvas) return;
+    cancelRegion();
+    if (regionTool === tool) return;
+    const cleanup = drawRegion(canvas, tool, region => {
+      cancelRegion();
+      if (tool === 'crop') {
+        applyCaptureCrop(region);
+        return;
+      }
+      // The temporary rectangle stays out of the pre-edit snapshot.
+      saveHistory();
+      region.set({
+        name: 'whiteCover', selectable: true, evented: true, excludeFromExport: false,
+        cornerSize: 10, cornerColor: '#2563eb', cornerStrokeColor: '#fff',
+        borderColor: '#2563eb', transparentCorners: false,
+      });
+      region.setCoords();
+      canvas.setActiveObject(region);
+      canvas.requestRenderAll();
+    });
+    if (cleanup) {
+      regionCleanupRef.current = cleanup;
+      setRegionTool(tool);
+    }
   };
 
-  const startCaptureCrop = () => {
-    if (!fabricCanvasRef.current) return;
+  const applyCaptureCrop = (selector: fabric.Rect) => {
     const canvas = fabricCanvasRef.current;
-
-    // 기존 선택 영역 제거
-    const prev = canvas.getObjects().find(o => (o as any).name === 'cropSelector');
-    if (prev) canvas.remove(prev);
-
-    canvas.defaultCursor = 'crosshair';
-    canvas.setCursor('crosshair');
-    canvas.selection = false;
-    canvas.discardActiveObject();
-    canvas.renderAll();
-
-    const z = canvas.getZoom();
-    let drawing = false;
-    let startX = 0, startY = 0;
-    let selRect: fabric.Rect | null = null;
-
-    const down = (opt: any) => {
-      const ptr = canvas.getPointer(opt.e);
-      drawing = true;
-      startX = ptr.x; startY = ptr.y;
-      // 이전 선택 제거
-      const old = canvas.getObjects().find(o => (o as any).name === 'cropSelector');
-      if (old) canvas.remove(old);
-      selRect = new fabric.Rect({
-        left: startX, top: startY, width: 0, height: 0,
-        fill: 'rgba(59,130,246,0.12)',
-        stroke: '#3b82f6', strokeWidth: 2 / z,
-        strokeDashArray: [6 / z, 4 / z],
-        selectable: false, evented: false,
-      });
-      (selRect as any).name = 'cropSelector';
-      canvas.add(selRect);
-      canvas.renderAll();
-    };
-
-    const move = (opt: any) => {
-      if (!drawing || !selRect) return;
-      const ptr = canvas.getPointer(opt.e);
-      selRect.set({
-        left:   Math.min(ptr.x, startX),
-        top:    Math.min(ptr.y, startY),
-        width:  Math.abs(ptr.x - startX),
-        height: Math.abs(ptr.y - startY),
-      });
-      canvas.renderAll();
-    };
-
-    const up = () => {
-      if (!drawing || !selRect) return;
-      drawing = false;
-      const { width = 0, height = 0 } = selRect;
-      if (width < 5 || height < 5) return; // 너무 작으면 무시
-      // 드래그 완료 → 즉시 자르기 적용
-      setTimeout(() => applyCaptureCrop(), 0);
-    };
-
-    canvas.on('mouse:down', down);
-    canvas.on('mouse:move', move);
-    canvas.on('mouse:up',   up);
-    cropHandlersRef.current = { down, move, up };
-
-    setIsCropping(true);
-  };
-
-  const applyCaptureCrop = () => {
-    if (!fabricCanvasRef.current) return;
-    const canvas = fabricCanvasRef.current;
-    cleanupCropHandlers();
-    const selector = canvas.getObjects().find(o => (o as any).name === 'cropSelector');
-    if (!selector) { setIsCropping(false); return; }
+    if (!canvas) return;
 
     const { left = 0, top = 0, width = 0, height = 0, scaleX = 1, scaleY = 1 } = selector;
     const w = width * scaleX, h = height * scaleY;
@@ -976,24 +958,20 @@ export default function App() {
       setResizeWidth(exportW);
       setResizeHeight(exportH);
     });
-    setIsCropping(false);
-  };
-
-  const cancelCrop = () => {
-    if (!fabricCanvasRef.current) return;
-    cleanupCropHandlers();
-    const sel = fabricCanvasRef.current.getObjects().find(o => (o as any).name === 'cropSelector');
-    if (sel) { fabricCanvasRef.current.remove(sel); fabricCanvasRef.current.renderAll(); }
-    setIsCropping(false);
   };
 
   // Fix: properly manage keydown cleanup via ref so listener is removed when editor closes
   useEffect(() => {
     if (!isEditing || !canvasRef.current || currentIndex === null) return;
+    setUndoHistory([]);
+    setSelectedObject(null);
+    setRegionTool(null);
+    undoHistoryRef.current = [];
 
     const img = new Image();
     img.src = files[currentIndex].url;
     img.onload = () => {
+      if (!canvasRef.current) return;
       const MAX = 4096;
       let iW = img.width, iH = img.height;
       if (iW > MAX || iH > MAX) {
@@ -1003,7 +981,7 @@ export default function App() {
       setResizeWidth(Math.round(img.width));
       setResizeHeight(Math.round(img.height));
 
-      const editorEl = canvasRef.current?.parentElement?.parentElement;
+      const editorEl = canvasRef.current.parentElement;
       const cW = editorEl?.clientWidth || 900;
       const cH = editorEl?.clientHeight || 600;
       const initialZoom = Math.min((cW - 100) / iW, (cH - 160) / iH) * 0.85;
@@ -1018,6 +996,7 @@ export default function App() {
       fabricCanvasRef.current = canvas;
 
       fabric.Image.fromURL(files[currentIndex].url).then(fImg => {
+        if (fabricCanvasRef.current !== canvas) return;
         fImg.scaleToWidth(iW);
         fImg.selectable = false;
         fImg.evented = false;
@@ -1057,7 +1036,16 @@ export default function App() {
       canvas.on('object:moving', (e) => { if ((e.target as any)?.name === 'blurControl') updateBlurRegions(); });
       canvas.on('object:scaling', (e) => { if ((e.target as any)?.name === 'blurControl') updateBlurRegions(); });
       canvas.on('object:rotating', (e) => { if ((e.target as any)?.name === 'blurControl') updateBlurRegions(); });
-      canvas.on('object:modified', () => { saveHistory(); updateBlurRegions(); });
+      let beforeEdit: string | undefined;
+      const rememberBeforeEdit = () => { beforeEdit = snapshot(); };
+      canvas.on('before:transform', rememberBeforeEdit);
+      canvas.on('text:editing:entered', rememberBeforeEdit);
+      canvas.on('text:changed', ({ target }) => fitDialogue(target));
+      canvas.on('object:modified', () => {
+        if (beforeEdit) saveHistory(beforeEdit);
+        beforeEdit = undefined;
+        updateBlurRegions();
+      });
 
       canvas.on('mouse:wheel', opt => {
         const delta = opt.e.deltaY;
@@ -1079,8 +1067,7 @@ export default function App() {
         const isTouch2 = e.touches && e.touches.length === 2;
         const isLeftMouse = !e.touches && (e.button === 0 || e.button === undefined);
 
-        // 자르기 모드에서는 패닝 비활성화
-        if (isCroppingRef.current) return;
+        if (regionCleanupRef.current) return;
         // 빈 배경/이미지를 그냥 드래그하면 손모양으로 이동 (객체 위는 객체 이동)
         if ((isTouch1 && isBg) || isTouch2 || (isLeftMouse && isBg) || e.altKey || e.button === 1) {
           isPanning = true;
@@ -1151,26 +1138,17 @@ export default function App() {
       });
 
       const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Delete' || e.key === 'Backspace') {
-          const active = canvas.getActiveObject();
-          if (active?.type === 'i-text' && (active as fabric.IText).isEditing) return;
-          const objs = canvas.getActiveObjects();
-          if (!objs.length) return;
-          const json = JSON.stringify((canvas as any).toJSON(['name', 'selectable', 'evented']));
-          setUndoHistory(prev => { const n = [...prev, json]; return n.length > 20 ? n.slice(1) : n; });
-          objs.forEach(o => { if ((o as any).name !== 'baseImage' && (o as any).name !== 'blurredImage') canvas.remove(o); });
-          canvas.discardActiveObject(); canvas.requestRenderAll(); setSelectedObject(null);
-          updateBlurRegions();
+        if (regionCleanupRef.current) {
+          if (e.key === 'Escape') cancelRegion();
+          return;
         }
-        if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
-          const history = undoHistoryRef.current;
-          if (!history.length) return;
-          const last = history[history.length - 1];
-          canvas.loadFromJSON(last).then(() => {
-            canvas.renderAll();
-            setUndoHistory(prev => prev.slice(0, -1));
-            updateBlurRegions();
-          });
+        const active = canvas.getActiveObject();
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
+          || (active instanceof fabric.IText && active.isEditing)) return;
+        if (e.key === 'Delete' || e.key === 'Backspace') deleteSelectedObject();
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          void undoEdit();
         }
       };
       window.addEventListener('keydown', handleKeyDown);
@@ -1179,6 +1157,9 @@ export default function App() {
     };
 
     return () => {
+      img.onload = null;
+      regionCleanupRef.current?.();
+      regionCleanupRef.current = null;
       editorCleanupRef.current?.();
       editorCleanupRef.current = null;
       if (fabricCanvasRef.current) {
@@ -1186,12 +1167,14 @@ export default function App() {
         fabricCanvasRef.current = null;
       }
     };
-  }, [isEditing, currentIndex, files, saveHistory]);
+  }, [isEditing, currentIndex, files, saveHistory, snapshot, cancelRegion, deleteSelectedObject, undoEdit, updateBlurRegions]);
 
   const addShape = (type: 'rect' | 'circle' | 'text' | 'line' | 'arrow' | 'blur') => {
     if (!fabricCanvasRef.current) return;
     const canvas = fabricCanvasRef.current;
+    if (regionCleanupRef.current) cancelRegion();
     saveHistory();
+    const cover = type === 'text' && isCover(canvas.getActiveObject()) ? canvas.getActiveObject() : null;
     const strokeDashArray = isDashed ? [5, 5] : undefined;
 
     const z = canvas.getZoom();
@@ -1214,9 +1197,14 @@ export default function App() {
         { fill: brushColor, stroke: 'transparent', left: cx - 225, top: cy - tb }
       );
       (obj as any).arrowShape = true;
-    } else if (type === 'text')
-      obj = new fabric.IText('텍스트', { fontSize: 84, fill: brushColor, fontFamily: 'Inter, sans-serif', left: cx, top: cy });
-    else if (type === 'blur') {
+    } else if (type === 'text') {
+      if (cover) {
+        setBrushColor('#000000');
+        obj = createDialogue(cover);
+      } else {
+        obj = new fabric.IText('텍스트', { fontSize: 84, fill: brushColor, fontFamily: 'Inter, sans-serif', left: cx, top: cy });
+      }
+    } else if (type === 'blur') {
       const z = canvas.getZoom();
       // fill 투명 + 점선 테두리(선택 시에만), 해제 시 opacity:0
       obj = new fabric.Rect({
@@ -1241,6 +1229,11 @@ export default function App() {
       });
       canvas.add(obj);
       canvas.setActiveObject(obj);
+      if (cover && obj instanceof fabric.IText) {
+        obj.enterEditing();
+        obj.selectAll();
+        canvas.requestRenderAll();
+      }
       if (type === 'blur') updateBlurRegions();
     }
   };
@@ -1248,7 +1241,7 @@ export default function App() {
   useEffect(() => {
     if (!fabricCanvasRef.current || !selectedObject || (selectedObject as any).name === 'baseImage') return;
     const obj = selectedObject;
-    if ((obj as any).name === 'blurControl') return; // Prevent color picker from coloring blur regions
+    if ((obj as any).name === 'blurControl' || isCover(obj)) return;
     
     const strokeDashArray = isDashed ? [5, 5] : undefined;
     let needsRender = false;
@@ -1258,7 +1251,7 @@ export default function App() {
       if (obj.stroke !== brushColor || JSON.stringify(obj.strokeDashArray) !== JSON.stringify(strokeDashArray)) {
         obj.set({ stroke: brushColor, strokeDashArray }); needsRender = true;
       }
-    } else if (obj.type === 'i-text' && obj.fill !== brushColor) {
+    } else if (obj instanceof fabric.IText && obj.fill !== brushColor) {
       obj.set({ fill: brushColor }); needsRender = true;
     }
     if (needsRender) fabricCanvasRef.current.renderAll();
@@ -1303,11 +1296,13 @@ export default function App() {
     // 사용자가 지정한 출력 크기 (기본: 원본 해상도, 최대 8192px)
     const aspect = naturalW / naturalH;
     const requestedW = resizeWidth > 0 ? resizeWidth : naturalW;
-    const outW = Math.min(Math.round(requestedW), 8192);
-    const outH = Math.min(Math.round(outW / aspect), 8192);
+    // Scale both dimensions together so long webtoon panels keep the bottom, too.
+    const targetW = Math.min(requestedW, 8192, 8192 * aspect);
+    const outW = Math.max(1, Math.round(targetW));
+    const outH = Math.max(1, Math.round(targetW / aspect));
 
     // 월드 → 출력 픽셀 변환 스케일
-    const scale = outW / imgWorldW;
+    const scale = Math.min(outW / imgWorldW, outH / imgWorldH);
 
     const origW = canvas.width!;
     const origH = canvas.height!;
@@ -1360,15 +1355,15 @@ export default function App() {
   ];
 
   return (
-    <div className="relative w-full h-screen flex flex-col font-sans select-none text-[#1F2937]">
+    <div className="relative w-full h-screen flex flex-col font-sans select-none text-[#1F2937]" data-fullscreen={fullscreen || undefined}>
 
       {/* ── Header ─────────────────────────────────────────────── */}
-      <header className="h-12 border-b border-gray-200 bg-white flex items-center px-4 z-50 flex-shrink-0 gap-3">
-        <div className="flex items-center gap-5">
+      <header className="h-12 border-b border-gray-200 bg-white flex items-center px-1.5 sm:px-4 z-50 flex-shrink-0 gap-1 sm:gap-3">
+        <div className="flex items-center gap-1 sm:gap-5">
           {/* Logo */}
-          <div className="flex items-center gap-2">
-            <img src={`${import.meta.env.BASE_URL}new-icon.png`} alt="실뷰" className="w-7 h-7 rounded-lg object-cover" />
-            <span className="text-sm font-bold tracking-tight text-gray-900">실뷰</span>
+          <div className="flex items-center gap-1 sm:gap-2 whitespace-nowrap">
+            <img src={`${import.meta.env.BASE_URL}silview-96.png`} alt="초뷰" className="w-8 h-8 object-contain" />
+            <span className="text-sm font-bold tracking-tight text-gray-900">초뷰</span>
             {desktop && <span className="hidden md:inline text-[10px] text-gray-400">Windows {desktopVersion}</span>}
           </div>
 
@@ -1459,7 +1454,7 @@ export default function App() {
             href="https://choshg.com/"
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden md:flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all hover:scale-[1.03] hover:shadow-md"
+            className="hidden xl:flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all hover:scale-[1.03] hover:shadow-md"
             style={{ background: '#0d1266', color: '#ffd700', border: '1px solid rgba(255,215,0,0.4)', boxShadow: '0 2px 12px rgba(13,18,102,0.3)' }}
           >
             어려운 AI를 공무원의 언어로 바꾸는 사람 - 초실행관
@@ -1468,7 +1463,7 @@ export default function App() {
         </div>
 
         {/* Right controls */}
-        <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
+        <div className="flex items-center sm:gap-1.5 flex-shrink-0 ml-auto">
           {currentIndex !== null && !isEditing && (
             <div className="hidden lg:flex items-center bg-gray-100 rounded-lg px-1 py-1 gap-0.5 mr-1">
               <button onClick={() => setRotation(r => r - 90)} className="p-1.5 hover:bg-white hover:shadow-sm rounded-md text-gray-500 hover:text-gray-800 transition-all" title="반시계 회전"><RotateCcw size={14} /></button>
@@ -1480,6 +1475,13 @@ export default function App() {
               <span data-testid="viewer-zoom" className="text-[10px] font-mono w-10 text-center text-gray-600 font-bold">{Math.round(zoom * 100)}%</span>
               <button onClick={() => setZoom(prev => Math.min(Math.max(0.1, prev + 0.2), 10))} className="p-1.5 hover:bg-white hover:shadow-sm rounded-md text-gray-500 hover:text-gray-800 transition-all" title="확대"><ZoomIn size={14} /></button>
             </div>
+          )}
+          {currentIndex !== null && !isEditing && (
+            <button type="button" aria-label="전체화면" title="전체화면 (F)" aria-keyshortcuts="F"
+              onClick={() => { setShowFileMenu(false); void toggleFullscreen(); }}
+              className="flex items-center gap-1 p-2 text-gray-700 hover:bg-gray-100 rounded-lg text-xs font-medium">
+              <Maximize size={16} /><span className="hidden lg:inline">전체화면</span>
+            </button>
           )}
           <div className="relative overflow-hidden p-2 hover:bg-gray-100 text-gray-400 hover:text-gray-700 rounded-lg transition-colors cursor-pointer" title="이미지 열기">
             <Upload size={16} className="pointer-events-none" />
@@ -1664,9 +1666,14 @@ export default function App() {
                 
                 {/* Row 1: Shapes + Color */}
                 <div className="flex items-center px-1.5 py-1.5 gap-1 w-full overflow-x-auto no-scrollbar">
+                  <button type="button" onClick={() => startRegion('cover')} aria-pressed={regionTool === 'cover'}
+                    title="대사 위를 드래그해 흰색 사각형으로 가리기"
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border shrink-0 ${regionTool === 'cover' ? 'bg-blue-600 border-blue-600 text-white' : 'bg-blue-50 border-blue-100 text-blue-700 hover:bg-blue-100'}`}>
+                    <RectangleHorizontal size={15} fill="white" stroke="#64748b" /> 흰색 가리기
+                  </button>
                   <div className="flex items-center bg-gray-50 border border-gray-200 rounded-lg p-0.5 gap-0.5 flex-shrink-0">
                     {shapeButtons.filter(b => b.type !== 'blur').map(({ type, Icon, label }) => (
-                      <button key={type} onClick={() => addShape(type)} className="flex items-center gap-1 px-2 py-1 hover:bg-white hover:shadow-sm rounded-md text-[11px] text-gray-600 hover:text-gray-900 transition-all font-medium whitespace-nowrap">
+                      <button key={type} onClick={() => addShape(type)} className={`flex items-center gap-1 px-2 py-1 hover:bg-white hover:shadow-sm rounded-md text-[11px] transition-all font-medium whitespace-nowrap ${type === 'text' && isCover(selectedObject) ? 'bg-blue-100 text-blue-700' : 'text-gray-600 hover:text-gray-900'}`}>
                         <Icon size={12} /> {label}
                       </button>
                     ))}
@@ -1709,17 +1716,8 @@ export default function App() {
 
                   {/* Undo + Delete */}
                   <button
-                    onClick={() => {
-                      const history = undoHistoryRef.current;
-                      if (!history.length || !fabricCanvasRef.current) return;
-                      const last = history[history.length - 1];
-                      fabricCanvasRef.current.loadFromJSON(last).then(() => {
-                        fabricCanvasRef.current!.renderAll();
-                        setUndoHistory(prev => prev.slice(0, -1));
-                        updateBlurRegions();
-                      });
-                    }}
-                    disabled={undoHistory.length === 0}
+                    onClick={undoEdit}
+                    disabled={undoHistory.length === 0 || !!regionTool}
                     className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-all flex-shrink-0 ${undoHistory.length === 0 ? 'text-gray-300 cursor-not-allowed' : 'text-gray-600 hover:bg-gray-100'}`}
                   >
                     <Undo size={12} /> 복구
@@ -1732,8 +1730,9 @@ export default function App() {
 
                   {/* Crop */}
                   <button
-                    onClick={startCaptureCrop}
-                    className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-all flex-shrink-0 ${isCropping ? 'bg-orange-100 text-orange-600 border border-orange-200' : 'text-orange-600 hover:bg-orange-50'}`}
+                    onClick={() => startRegion('crop')}
+                    aria-pressed={regionTool === 'crop'}
+                    className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-all flex-shrink-0 ${regionTool === 'crop' ? 'bg-orange-100 text-orange-600 border border-orange-200' : 'text-orange-600 hover:bg-orange-50'}`}
                   >
                     <Crop size={12} /> 자르기
                   </button>
@@ -1751,15 +1750,22 @@ export default function App() {
 
                   {/* Right actions */}
                   <div className="flex items-center gap-1.5 ml-auto flex-shrink-0">
-                    {isCropping && (
+                    {regionTool && (
                       <>
-                        <span className="text-[11px] text-orange-500 font-medium">드래그로 영역 선택 → 자동 적용</span>
-                        <button onClick={cancelCrop} className="flex items-center gap-1 px-2.5 py-1.5 border border-gray-200 text-gray-600 rounded-lg text-[11px] font-medium hover:bg-gray-50 transition-all">
+                        <span role="status" className={`text-[11px] font-medium ${regionTool === 'cover' ? 'text-blue-700' : 'text-orange-600'}`}>
+                          {regionTool === 'cover' ? '가릴 대사 위를 드래그하세요' : '드래그로 영역 선택 → 자동 적용'}
+                        </span>
+                        <button onClick={cancelRegion} className="flex items-center gap-1 px-2.5 py-1.5 border border-gray-200 text-gray-600 rounded-lg text-[11px] font-medium hover:bg-gray-50 transition-all">
                           <X size={12} /> 취소
                         </button>
                       </>
                     )}
-                    {!isCropping && (
+                    {isCover(selectedObject) && !regionTool && (
+                      <button onClick={() => addShape('text')} className="flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-blue-100">
+                        <Type size={12} /> 대사 입력
+                      </button>
+                    )}
+                    {!regionTool && (
                       <button onClick={saveEditedImage} className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-[11px] font-bold hover:bg-blue-700 shadow-sm shadow-blue-500/20 transition-all">
                         <Save size={12} /> 저장
                       </button>
@@ -1782,7 +1788,9 @@ export default function App() {
             <div className="flex-1 flex items-center justify-center bg-[#F9FAFB]">
               <div className="text-center space-y-7 max-w-xs px-8">
                 <div className="space-y-2">
-                  <p className="text-sm text-gray-400 leading-relaxed">광고 없는 심플한 이미지 뷰어.<br />도형 및 텍스트 삽입, 블러 처리<br />크기 조절 등 간편 편집 기능</p>
+                  <img src={`${import.meta.env.BASE_URL}silview-192.png`} alt="" className="w-20 h-20 mx-auto" />
+                  <h1 className="text-xl font-bold text-slate-900">초뷰</h1>
+                  <p className="text-sm text-gray-500 leading-relaxed">사진은 전체화면으로 넘겨 보고,<br />흰색 가리기와 텍스트로 편집하세요.</p>
                 </div>
                 <div className="flex flex-col gap-2.5">
                   <div className="relative overflow-hidden rounded-xl cursor-pointer transition-all hover:opacity-90" style={{ background: '#0d1266', boxShadow: '0 8px 24px rgba(13,18,102,0.35)' }}>
@@ -1811,15 +1819,21 @@ export default function App() {
             <div
               ref={containerRef}
               data-testid="viewer-viewport"
-              className="flex-1 relative flex items-center justify-center overflow-hidden touch-none p-4"
-              style={{ background: 'radial-gradient(ellipse at 50% 40%, #252535 0%, #15151f 100%)', cursor: 'grab' }}
+              data-idle={idle || undefined}
+              className={`flex-1 flex items-center justify-center overflow-hidden touch-none ${fullscreen ? 'fixed inset-0 z-[150]' : 'relative p-4'}`}
+              style={{ background: fullscreen ? '#000' : 'radial-gradient(ellipse at 50% 40%, #252535 0%, #15151f 100%)', cursor: idle ? 'none' : 'grab' }}
+              onDoubleClick={e => {
+                if (!(e.target as Element).closest('button')) void toggleFullscreen();
+              }}
               onPointerDown={(e) => {
+                showControls();
                 (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
                 (e.currentTarget as any)._panStart = { x: e.clientX, y: e.clientY };
                 (e.currentTarget as any)._panning = true;
                 (e.currentTarget as HTMLElement).style.cursor = 'grabbing';
               }}
               onPointerMove={(e) => {
+                showControls();
                 const el = e.currentTarget as any;
                 if (!el._panning || !el._panStart) return;
                 const dx = e.clientX - el._panStart.x;
@@ -1857,10 +1871,10 @@ export default function App() {
               }}
             >
               {/* Subtle dot grid */}
-              <div
+              {!fullscreen && <div
                 className="absolute inset-0 opacity-[0.06] pointer-events-none"
                 style={{ backgroundImage: 'radial-gradient(circle, #fff 1px, transparent 1px)', backgroundSize: '24px 24px' }}
-              />
+              />}
 
               {/* 드래그 레이어: 네이티브 포인터 이벤트로 패닝 (Framer drag 제거 — 확대 시 범위 제한 문제 해결) */}
               <div
@@ -1872,7 +1886,7 @@ export default function App() {
                   data-testid="viewer-image"
                   src={files[currentIndex].url}
                   alt={files[currentIndex].name}
-                  className="max-w-full max-h-full object-contain select-none"
+                  className={`max-w-full max-h-full object-contain select-none ${fullscreen ? 'w-full h-full' : ''}`}
                   style={{
                     filter: 'drop-shadow(0 20px 60px rgba(0,0,0,0.6))',
                     transform: `scale(${zoom}) rotate(${rotation}deg) scaleX(${flip ? -1 : 1})`,
@@ -1884,11 +1898,28 @@ export default function App() {
               </div>
 
               {/* Navigation */}
+              {fullscreen && (
+                <div className="viewer-overlay absolute top-4 inset-x-4 flex justify-between items-center gap-3 text-white z-20"
+                  onPointerDown={e => { e.stopPropagation(); showControls(); }} onDoubleClick={e => e.stopPropagation()}>
+                  <div className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-2 min-w-0 text-xs">
+                    <span className="truncate">{files[currentIndex].name}</span>
+                    <span className="whitespace-nowrap text-white/80">{currentIndex + 1} / {files.length}</span>
+                  </div>
+                  <div className="flex items-center rounded-full bg-black/60 shrink-0">
+                    <button type="button" title="화면 맞춤" className="text-xs py-3 px-3 tabular-nums" data-testid="fullscreen-zoom"
+                      onClick={() => { setZoom(1); setPosition({ x: 0, y: 0 }); }}>{Math.round(zoom * 100)}%</button>
+                    <button type="button" aria-label="전체화면 종료" title="전체화면 종료 (Esc)" className="p-2.5 flex gap-1.5 items-center text-xs rounded-full hover:bg-white/20"
+                      onClick={() => void toggleFullscreen()}>
+                      <Minimize size={18} /><span className="hidden sm:inline">전체화면 종료</span>
+                    </button>
+                  </div>
+                </div>
+              )}
               {files.length > 1 && (
                 <>
                   <button
                     type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => { e.stopPropagation(); showControls(); }}
                     onClick={(e) => { e.stopPropagation(); prevImage(); }}
                     aria-label="이전 이미지"
                     className="absolute left-5 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/10 hover:bg-white/20 backdrop-blur-sm border border-white/15 rounded-full flex items-center justify-center text-white/70 hover:text-white transition-all z-20 shadow-lg"
@@ -1897,7 +1928,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => { e.stopPropagation(); showControls(); }}
                     onClick={(e) => { e.stopPropagation(); nextImage(); }}
                     aria-label="다음 이미지"
                     className="absolute right-5 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/10 hover:bg-white/20 backdrop-blur-sm border border-white/15 rounded-full flex items-center justify-center text-white/70 hover:text-white transition-all z-20 shadow-lg"
@@ -1955,7 +1986,7 @@ export default function App() {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-gray-900">PC 앱으로 설치하기</h3>
-                <p className="text-sm text-gray-500 mt-1.5 leading-relaxed">실뷰를 데스크톱 앱으로 설치해 브라우저 없이 바로 실행하세요.</p>
+                <p className="text-sm text-gray-500 mt-1.5 leading-relaxed">초뷰를 데스크톱 앱으로 설치해 브라우저 없이 바로 실행하세요.</p>
               </div>
               <div className="bg-blue-50 rounded-xl p-4 space-y-2">
                 <p className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">{isInstallable ? '지금 설치 가능' : '설치 안내'}</p>

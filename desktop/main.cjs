@@ -16,9 +16,11 @@ protocol.registerSchemesAsPrivileged([
 
 function start(options = {}) {
   const appRoot = options.appRoot || app.getAppPath();
-  app.setName('실뷰');
+  app.setName('초뷰');
   app.setAppUserModelId('com.choshg.silview');
   if (options.userData && !app.isPackaged) app.setPath('userData', options.userData);
+  // Keep the original window preferences and single-instance lock on upgrade.
+  else if (app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), '실뷰'));
 
   let mainWindow = null;
   let currentFiles = new Map();
@@ -126,7 +128,7 @@ function start(options = {}) {
     const escapedUrl = String(url).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
     const printWindow = new BrowserWindow({ show: false, parent: mainWindow, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     try {
-      await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><title>실뷰 인쇄</title><style>html,body{margin:0}img{display:block;max-width:100%;max-height:100vh;margin:auto;object-fit:contain}@media print{img{max-height:100vh}}</style></head><body><img src="${escapedUrl}" alt=""></body></html>`)}`);
+      await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><title>초뷰 인쇄</title><style>html,body{margin:0}img{display:block;max-width:100%;max-height:100vh;margin:auto;object-fit:contain}@media print{img{max-height:100vh}}</style></head><body><img src="${escapedUrl}" alt=""></body></html>`)}`);
       await printWindow.webContents.executeJavaScript('new Promise(resolve => { const image = document.querySelector("img"); if (image.complete) resolve(); else { image.onload = resolve; image.onerror = resolve; } })');
       await new Promise(resolve => printWindow.webContents.print({ silent: false, printBackground: true }, () => resolve()));
     } finally {
@@ -160,7 +162,7 @@ function start(options = {}) {
       width: Number.isFinite(saved.width) ? Math.max(800, saved.width) : 1280,
       height: Number.isFinite(saved.height) ? Math.max(600, saved.height) : 850,
       minWidth: 800, minHeight: 600, show: false, autoHideMenuBar: true,
-      title: `실뷰 ${APP_VERSION}`, icon: path.join(appRoot, 'public', 'silview.ico'),
+      title: `초뷰 ${APP_VERSION}`, icon: path.join(appRoot, 'public', 'silview.ico'),
       backgroundColor: '#15151f',
       webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: !options.testMode },
     });
@@ -168,6 +170,8 @@ function start(options = {}) {
     mainWindow.webContents.on('will-navigate', event => event.preventDefault());
     mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
     mainWindow.webContents.on('did-finish-load', () => mainWindow.webContents.send('silview:library-changed', library));
+    mainWindow.on('enter-full-screen', () => mainWindow.webContents.send('silview:fullscreen-changed', true));
+    mainWindow.on('leave-full-screen', () => mainWindow.webContents.send('silview:fullscreen-changed', false));
     mainWindow.on('close', () => {
       const bounds = mainWindow.getNormalBounds();
       void fs.mkdir(app.getPath('userData'), { recursive: true }).then(() => fs.writeFile(path.join(app.getPath('userData'), 'window.json'), JSON.stringify({ width: bounds.width, height: bounds.height }))).catch(() => {});
@@ -214,6 +218,10 @@ function start(options = {}) {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     handle('silview:library', () => library);
+    handle('silview:fullscreen', enabled => {
+      if (typeof enabled === 'boolean') mainWindow.setFullScreen(enabled);
+      return mainWindow.isFullScreen();
+    });
     handle('silview:open-paths', paths => {
       if (!Array.isArray(paths) || paths.length > 1000 || paths.some(value => typeof value !== 'string')) throw new Error('파일 목록이 올바르지 않습니다.');
       return openPaths(paths);
@@ -231,7 +239,7 @@ function start(options = {}) {
         { type: 'separator' }, { label: '기본 이미지 앱 설정', click: () => void shell.openExternal('ms-settings:defaultapps') },
         { type: 'separator' }, { label: '종료', role: 'quit' },
       ] },
-      { label: '보기', submenu: [{ role: 'togglefullscreen', label: '전체 화면' }, { role: 'minimize', label: '최소화' }] },
+      { label: '보기', submenu: [{ role: 'togglefullscreen', label: '전체화면', accelerator: 'F11' }, { role: 'minimize', label: '최소화' }] },
     ]));
     await createWindow();
     if (pendingPaths.length) await openPaths(pendingPaths.splice(0));

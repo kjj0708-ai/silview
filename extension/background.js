@@ -3,12 +3,12 @@ function setupMenu() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: 'silview-panel',
-      title: '실뷰 패널에 담기 🖼',
+      title: '초뷰 패널에 담기 🖼',
       contexts: ['image']
     });
     chrome.contextMenus.create({
       id: 'silview-newtab',
-      title: '실뷰 새 탭으로 열기 ↗',
+      title: '초뷰 새 탭으로 열기 ↗',
       contexts: ['image']
     });
   });

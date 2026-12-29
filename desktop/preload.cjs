@@ -8,6 +8,8 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('silviewDesktop', {
   getLibrary: () => ipcRenderer.invoke('silview:library'),
+  setFullscreen: enabled => ipcRenderer.invoke('silview:fullscreen', enabled),
+  onFullscreen: callback => subscribe('silview:fullscreen-changed', callback),
   onLibrary: callback => subscribe('silview:library-changed', callback),
   onError: callback => subscribe('silview:error', callback),
   openFiles: files => ipcRenderer.invoke('silview:open-paths', files.map(file => webUtils.getPathForFile(file)).filter(Boolean)),

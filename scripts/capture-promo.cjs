@@ -37,13 +37,13 @@ async function capture(window, fileName) {
 }
 
 (async () => {
-  console.log('Starting isolated SilView screenshot session');
+  console.log('Starting isolated ChoView screenshot session');
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'silview-promo-'));
-  const folder = path.join(profile, '실뷰 예시 이미지');
+  const folder = path.join(profile, '초뷰 예시 이미지');
   await fs.mkdir(folder);
   await fs.copyFile(path.join(output, 'example-landscape.svg'), path.join(folder, '01_조용한 산책.svg'));
   await fs.copyFile(path.join(output, 'example-before.svg'), path.join(folder, '02_공유할 업무 메모.svg'));
-  await fs.copyFile(path.join(root, 'public', 'silview-512.png'), path.join(folder, '03_실뷰 아이콘.png'));
+  await fs.copyFile(path.join(root, 'public', 'silview-512.png'), path.join(folder, '03_초뷰 아이콘.png'));
   process.argv.push(path.join(folder, '01_조용한 산책.svg'));
   const runtime = start({ appRoot: root, userData: path.join(profile, 'profile'), testMode: true });
   await runtime.ready;
@@ -85,9 +85,10 @@ async function capture(window, fileName) {
   );
   await new Promise(resolve => setTimeout(resolve, 500));
   await click(window, '선');
+  // Grab the middle of the stroke, away from the blur control beneath it.
   pointerDrag(
-    { x: metrics.x + metrics.width / 2, y: metrics.y + metrics.height / 2 },
-    { x: imageLeft + 357 * scale, y: imageTop + 552 * scale },
+    { x: metrics.x + metrics.width / 2 + 120 * scale, y: metrics.y + metrics.height / 2 + 4.5 * scale },
+    { x: imageLeft + 477 * scale, y: imageTop + 552 * scale },
   );
   await new Promise(resolve => setTimeout(resolve, 300));
   // Deselect to show the resulting annotations, not selection handles.
@@ -99,6 +100,8 @@ async function capture(window, fileName) {
   await waitFor(window, 'document.querySelector("[data-testid=viewer-image]")?.src.startsWith("data:image/png")');
   const result = nativeImage.createFromBuffer(await fs.readFile(path.join(output, 'example-after.png')));
   assert.deepEqual(result.getSize(), { width: 1080, height: 680 });
+  const pixels = result.toBitmap();
+  assert.equal(pixels.readUInt32LE((552 * 1080 + 350) * 4), 0xff3b82f6, 'Underline should be below the memo items');
   console.log('PASS: real desktop viewer/editor captures and original-size edited example generated');
   app.exit(0);
 })().catch(error => { console.error(error.stack); app.exit(1); });

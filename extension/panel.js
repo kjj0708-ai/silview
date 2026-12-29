@@ -39,7 +39,7 @@ function consumePending() {
   });
 }
 
-// ── 실뷰(iframe) READY 수신 → 준비완료 표시 후 대기분 전송 ──
+// ── 초뷰(iframe) READY 수신 → 준비완료 표시 후 대기분 전송 ──
 window.addEventListener('message', (event) => {
   if (event.origin !== 'https://silview.choshg.com') return;
   if (event.data?.type === 'SILVIEW_READY') {
